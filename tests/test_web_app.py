@@ -156,7 +156,7 @@ class WebAppTests(unittest.TestCase):
 
         # links the extracted static assets instead of inlining CSS/JS
         self.assertIn('href="/static/app.css"', html)
-        self.assertIn('src="/static/app.js"', html)
+        self.assertRegex(html, r'src="/static/app\.js(?:\?[^" ]*)?"')
         self.assertNotIn("<style>", html)
         # main logic stays external; only a tiny inline theme bootstrap is allowed
         self.assertLessEqual(html.count("<script"), 2)

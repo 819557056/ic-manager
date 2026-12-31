@@ -196,6 +196,8 @@ let mailPollTimer = null;
 let mailFetchController = null;
 let mailDetailController = null;
 let mailReqSeq = 0;
+let inboxInitPromise = null;
+let inboxLoading = false;
 
 let createStep = 1;
 let createIdemKey = "";
@@ -503,8 +505,11 @@ function toggleMobileSidebar() {
 }
 
 // ---------- View Switching ----------
-function showView(name) {
+function showView(name, options = {}) {
   currentView = VIEW_TITLES[name] ? name : "aliases";
+  if (currentView === "inbox" && !options.preserveMailAliasFilter) {
+    mailAliasFilter = "";
+  }
   document.querySelectorAll(".view").forEach((view) => {
     view.hidden = view.id !== `view-${currentView}`;
   });
@@ -520,7 +525,7 @@ function showView(name) {
   if (currentView === "aliases") { renderAliases(); refreshAliasTable(false); }
   if (currentView === "session") { loadStatus(); loadAutoRefresh(); renderTimeline(); }
   if (currentView === "automation") { loadAutoRefresh(); loadTasks(); renderAutomationView(); }
-  if (currentView === "inbox" && !inboxLoadedOnce) { inboxLoadedOnce = true; initInbox(); }
+  if (currentView === "inbox" && !inboxLoadedOnce) { void initInbox(); }
 }
 
 window.addEventListener("hashchange", () => {
@@ -559,7 +564,18 @@ function regionLabel(status) {
 
 // ---------- Session Info ----------
 function renderSessionInfo(status = lastSessionStatus) {
-  lastSessionStatus = status || lastSessionStatus || {};
+  if (status && typeof status === "object") {
+    const previous = lastSessionStatus || {};
+    lastSessionStatus = {
+      ...previous,
+      ...status,
+      metadata: { ...(previous.metadata || {}), ...(status.metadata || {}) },
+      management: { ...(previous.management || {}), ...(status.management || {}) },
+      web: { ...(previous.web || {}), ...(status.web || {}) }
+    };
+  } else {
+    lastSessionStatus = lastSessionStatus || {};
+  }
   const s = lastSessionStatus;
   const metadata = s.metadata || {};
   const hme = s.hme || {};
@@ -1534,16 +1550,26 @@ function mailLoadMoreHtml() {
   return `<button type="button" class="load-more" data-action="load-more-mail">加载更早的邮件（已缓存 ${mailAllMessages.length}/${mailTotal}）</button>`;
 }
 
+function mailErrorNoticeHtml() {
+  if (!mailLastError) return "";
+  const info = safeErrorInfo(mailLastError);
+  return `<div class="mail-inline-error" role="status">
+    <span>邮件刷新失败：${escapeHtml(info.label)}。${escapeHtml(info.action)}</span>
+    <button type="button" class="sm" data-action="retry-mail">重试</button>
+  </div>`;
+}
+
 function renderMailList() {
   if (!mailListEl) return;
+  const notice = mailErrorNoticeHtml();
   if (!mailMessages.length) {
     const empty = (mailAliasFilter || mailSearchKeyword || mailOnlyUnread)
       ? `<div class="empty-state"><div>没有符合筛选条件的邮件（已缓存 ${mailAllMessages.length} 封）。</div></div>`
       : '<div class="empty-state">此文件夹暂无邮件。</div>';
-    mailListEl.innerHTML = empty + mailLoadMoreHtml();
+    mailListEl.innerHTML = notice + empty + mailLoadMoreHtml();
     return;
   }
-  mailListEl.innerHTML = mailMessages.map((message, index) => {
+  mailListEl.innerHTML = notice + mailMessages.map((message, index) => {
     const codeHint = extractVerificationCode(message);
     return `
       <button type="button" class="mail-item${message.guid === currentMailGuid ? " active" : ""}${message.isRead === false ? " unread" : ""}" data-mail-index="${index}">
@@ -1558,11 +1584,24 @@ function renderMailList() {
   }).join("") + mailLoadMoreHtml();
 }
 
+function normalizedMailAddresses(value) {
+  const text = String(value || "").trim().toLowerCase();
+  if (!text) return [];
+  const found = text.match(/[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/gi) || [];
+  return Array.from(new Set([text, ...found.map((item) => item.toLowerCase())]));
+}
+
+function mailAddressMatches(value, expected) {
+  const target = String(expected || "").trim().toLowerCase();
+  if (!target) return true;
+  return normalizedMailAddresses(value).some((item) => item === target || item.includes(target) || target.includes(item));
+}
+
 function applyMailFilter() {
   const aliasKey = (mailAliasFilter || "").trim().toLowerCase();
   const searchKey = (mailSearchKeyword || "").trim().toLowerCase();
   mailMessages = mailAllMessages.filter((message) => {
-    if (aliasKey && !String(message.to || "").toLowerCase().includes(aliasKey)) return false;
+    if (aliasKey && !mailAddressMatches(message.to, aliasKey)) return false;
     if (mailOnlyUnread && message.isRead !== false) return false;
     if (searchKey) {
       const hay = [message.from, message.subject, message.snippet, message.to].map((v) => String(v || "").toLowerCase()).join(" ");
@@ -1703,6 +1742,7 @@ async function loadMailFolders() {
   } catch (error) {
     mailLastError = { code: safeErrorInfo(error).code };
     renderMailError({ error: mailLastError });
+    renderSessionInfo();
     return false;
   }
 }
@@ -1750,6 +1790,7 @@ async function loadMailMessages(force = false) {
     if (error && error.name === "AbortError") return;
     mailLastError = { code: safeErrorInfo(error).code };
     renderMailError({ error: mailLastError });
+    renderSessionInfo();
   }
 }
 
@@ -1761,7 +1802,12 @@ async function loadMoreMailMessages(button) {
     const response = await fetch(`/v1/mail/messages?folder=${encodeURIComponent(mailCacheFolder)}&limit=100&offset=${offset}`, { headers: apiHeaders() });
     if (response.status === 401) { showModal(); return; }
     const data = await response.json();
-    if (!response.ok || data.ok === false || !data.data) { renderMailError(data); return; }
+    if (!response.ok || data.ok === false || !data.data) {
+      mailLastError = data && data.error ? data.error : "加载更多邮件失败";
+      renderMailError(data);
+      renderSessionInfo();
+      return;
+    }
     const known = new Set(mailAllMessages.map((message) => message.guid));
     const fresh = (Array.isArray(data.data.messages) ? data.data.messages : []).filter((message) => !known.has(message.guid));
     mailAllMessages = mailAllMessages.concat(fresh);
@@ -1770,8 +1816,10 @@ async function loadMoreMailMessages(button) {
     if (!fresh.length) mailTotal = mailAllMessages.length;
     applyMailFilter();
   } catch (error) {
+    mailLastError = { code: safeErrorInfo(error).code };
     toast(safeErrorText(error, "加载更多失败："), "bad");
-    renderMailList();
+    renderMailError({ error: mailLastError });
+    renderSessionInfo();
   }
 }
 
@@ -1808,6 +1856,10 @@ async function openMailMessage(index) {
 
 function renderMailError(data) {
   const info = safeErrorInfo(data && data.error ? data.error : data);
+  if (mailAllMessages.length) {
+    renderMailList();
+    return;
+  }
   mailListEl.innerHTML = `
     <div class="empty-state">
       <div>${escapeHtml(info.label)}</div>
@@ -1819,21 +1871,33 @@ function renderMailError(data) {
 }
 
 async function initInbox() {
-  if (!mailFolderSelect) return;
-  if (!aliasRows.length) await refreshAliasTable(false);
-  renderMailAliasOptions();
-  const loaded = await loadMailFolders();
-  if (loaded) await loadMailMessages();
+  if (!mailFolderSelect) return false;
+  if (inboxInitPromise) return inboxInitPromise;
+  inboxLoading = true;
+  inboxInitPromise = (async () => {
+    if (!aliasRows.length) await refreshAliasTable(false);
+    renderMailAliasOptions();
+    const loaded = await loadMailFolders();
+    if (!loaded) return false;
+    await loadMailMessages();
+    inboxLoadedOnce = true;
+    return true;
+  })().finally(() => {
+    inboxLoading = false;
+    inboxInitPromise = null;
+  });
+  return inboxInitPromise;
 }
 
 async function openInboxForAlias(hme) {
   mailAliasFilter = String(hme || "");
   if (inboxLoadedOnce) {
     renderMailAliasOptions();
-    showView("inbox");
+    showView("inbox", { preserveMailAliasFilter: true });
     await loadMailMessages();
   } else {
-    showView("inbox");
+    showView("inbox", { preserveMailAliasFilter: true });
+    await initInbox();
   }
 }
 
@@ -1865,7 +1929,13 @@ async function pollMailOnce() {
     const response = await fetch(`/v1/mail/messages?folder=${encodeURIComponent(mailCacheFolder)}&limit=100`, { headers: apiHeaders() });
     if (response.status === 401) { stopMailPolling(); showModal(); return; }
     const data = await response.json();
-    if (!response.ok || data.ok === false || !data.data) return;
+    if (!response.ok || data.ok === false || !data.data) {
+      mailLastError = data && data.error ? data.error : "邮件轮询失败";
+      renderMailError(data);
+      renderSessionInfo();
+      return;
+    }
+    mailLastError = null;
     const known = new Set(mailAllMessages.map((message) => message.guid));
     const fresh = (Array.isArray(data.data.messages) ? data.data.messages : []).filter((message) => !known.has(message.guid));
     const total = Number(data.data.total);
@@ -1877,7 +1947,13 @@ async function pollMailOnce() {
       toast(`收到 ${fresh.length} 封新邮件`, "ok");
       recordEvent("info", `收到 ${fresh.length} 封新邮件`, fresh[0].subject || "");
     }
-  } catch (error) { /* silent retry */ }
+    renderSessionInfo();
+  } catch (error) {
+    if (error && error.name === "AbortError") return;
+    mailLastError = { code: safeErrorInfo(error).code };
+    renderMailError({ error: mailLastError });
+    renderSessionInfo();
+  }
 }
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) pollMailOnce();
@@ -1953,8 +2029,7 @@ async function submitImportSession() {
   await refreshSessionAfterImport();
   await loadStatus();
   await refreshAliasTable(true);
-  inboxLoadedOnce = true;
-  initInbox();
+  void initInbox();
 }
 
 // ---------- API Builder ----------
@@ -2324,6 +2399,14 @@ if (mailUnreadOnly) mailUnreadOnly.addEventListener("change", () => {
 mailListEl.addEventListener("click", (event) => {
   const moreButton = event.target.closest('[data-action="load-more-mail"]');
   if (moreButton) { loadMoreMailMessages(moreButton); return; }
+  const retryButton = event.target.closest('[data-action="retry-mail"]');
+  if (retryButton) {
+    void (async () => {
+      const loaded = await loadMailFolders();
+      if (loaded) await loadMailMessages(true);
+    })();
+    return;
+  }
   const item = event.target.closest("[data-mail-index]");
   if (item) openMailMessage(Number(item.dataset.mailIndex));
 });
@@ -2376,7 +2459,6 @@ function init() {
   loadAutoRefresh();
   loadStatus();
   loadTasks();
-  if (!inboxLoadedOnce) { inboxLoadedOnce = true; initInbox(); }
   startMailPolling();
 }
 
