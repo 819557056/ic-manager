@@ -1,0 +1,693 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HME Manager — iCloud 隐私邮箱工作台</title>
+  <link rel="icon" type="image/svg+xml" href="/static/logo.svg">
+  <script>try{var t=localStorage.getItem("hme-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t;}catch(e){}</script>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <!-- API Key 解锁弹窗 -->
+  <div id="apiKeyModal" class="hidden" role="dialog" aria-modal="true" aria-labelledby="apiKeyModalTitle">
+    <div class="modal-box">
+      <div class="modal-brand">
+        <img src="/static/logo.svg" width="32" height="32" alt="HME Manager">
+        <div>
+          <h2 id="apiKeyModalTitle">需要 API Key</h2>
+          <p class="modal-subtitle">iCloud 隐私邮箱管理工作台</p>
+        </div>
+      </div>
+      <p>请输入服务器的 <code>HME_API_KEY</code> 以解锁并进入工作台。</p>
+      <div id="modalError" class="modal-error" role="alert">API Key 无效</div>
+      <input id="modalApiKeyInput" type="password" placeholder="输入 API Key…" autocomplete="off">
+      <button id="modalSubmitBtn" type="button">解锁进入</button>
+    </div>
+  </div>
+
+  <!-- 通用确认弹窗 -->
+  <div id="confirmModal" class="confirm-modal hidden" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+    <div class="modal-box">
+      <h2 id="confirmTitle">确认操作</h2>
+      <p id="confirmMessage">确定要执行此操作吗？</p>
+      <div id="confirmDetail" class="code" hidden></div>
+      <div class="modal-actions">
+        <button id="confirmCancelBtn" type="button">取消</button>
+        <button id="confirmOkBtn" type="button" class="danger-solid">确认</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 手动创建隐私邮箱右侧抽屉（3 步骤） -->
+  <div id="createDrawerOverlay" class="drawer-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="createDrawerTitle">
+    <div class="drawer-panel">
+      <div class="drawer-head">
+        <div>
+          <h2 id="createDrawerTitle">手动创建隐私邮箱</h2>
+          <p class="drawer-subtitle">通过当前主账号安全生成新的 Hide My Email 地址</p>
+        </div>
+        <button id="createDrawerCloseBtn" type="button" class="icon-btn" aria-label="关闭抽屉" title="关闭">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="drawer-body">
+        <div class="stepper" id="createStepper" aria-label="创建步骤">
+          <div class="step-item active" data-step="1"><span class="step-num">1</span><span>主账号</span></div>
+          <span class="step-line"></span>
+          <div class="step-item" data-step="2"><span class="step-num">2</span><span>标签备注</span></div>
+          <span class="step-line"></span>
+          <div class="step-item" data-step="3"><span class="step-num">3</span><span>确认创建</span></div>
+        </div>
+
+        <form id="createAliasForm" class="create-form" novalidate>
+          <!-- Step 1: 主账号确认 -->
+          <div id="createStep1" class="create-step">
+            <div class="preview-box">
+              <div class="preview-row"><span>目标主账号</span><strong id="createAccountMail">未知</strong></div>
+              <div class="preview-row"><span>所在区域</span><strong id="createAccountRegion">未知</strong></div>
+              <div class="preview-row"><span>管理通道状态</span><strong id="createAccountStatus">尚未检查</strong></div>
+            </div>
+            <p class="card-hint" style="margin-top:10px;margin-bottom:0;">当前使用已导入的默认主账号。若状态不可用，请先前往「主账号与 Session」重新导入。</p>
+          </div>
+
+          <!-- Step 2: 标签与备注 -->
+          <div id="createStep2" class="create-step" hidden>
+            <label>标签（label，必填）
+              <input id="createLabel" type="text" placeholder="例如：注册测试、支付平台、Newsletter" autocomplete="off" maxlength="80">
+            </label>
+            <label style="margin-top:12px;">备注（note，选填）
+              <input id="createNote" type="text" placeholder="记录用途或对应服务名称" autocomplete="off" maxlength="200">
+            </label>
+          </div>
+
+          <!-- Step 3: 预览与提交 -->
+          <div id="createStep3" class="create-step" hidden>
+            <div class="preview-box">
+              <div class="preview-row"><span>目标主账号</span><strong id="previewAccount">未知</strong></div>
+              <div class="preview-row"><span>标签 (label)</span><strong id="previewLabel">—</strong></div>
+              <div class="preview-row"><span>备注 (note)</span><strong id="previewNote">（无）</strong></div>
+              <div class="preview-row"><span>幂等键</span><strong class="mono" id="previewIdemKey">—</strong></div>
+            </div>
+            <p class="card-hint" style="margin-top:10px;margin-bottom:0;">提交后请等待服务器响应，切勿重复点击。若响应超时，可凭相同幂等键重试或刷新列表确认。</p>
+          </div>
+
+          <!-- Error feedback -->
+          <div id="createErrorBox" class="alert-banner bad" hidden>
+            <div class="alert-banner-content">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+              <span id="createErrorText">创建失败</span>
+            </div>
+          </div>
+
+          <!-- Success feedback -->
+          <div id="createSuccessBox" class="create-result-box" hidden>
+            <div class="status-badge ok" style="justify-self:start;">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+              <span>创建成功</span>
+            </div>
+            <div id="createResultAddr" class="create-result-addr"></div>
+            <div class="actions">
+              <button id="createCopyAddrBtn" type="button" class="primary">复制地址</button>
+              <button id="createOpenInboxBtn" type="button">打开收件箱</button>
+              <button id="createAnotherBtn" type="button">继续创建</button>
+            </div>
+          </div>
+
+          <button id="createSubmitBtn" type="submit" class="primary" hidden>确认创建</button>
+          <button id="createCancelBtn" type="button" hidden>取消</button>
+        </form>
+      </div>
+      <div class="drawer-foot" id="createDrawerFoot">
+        <button id="createPrevBtn" type="button" hidden>上一步</button>
+        <button id="createDrawerCancelBtn" type="button">取消</button>
+        <button id="createNextBtn" type="button" class="primary">下一步</button>
+        <button id="createConfirmBtn" type="button" class="primary" hidden>确认创建</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Sidebar mobile backdrop -->
+  <div id="sidebarBackdrop" class="sidebar-backdrop"></div>
+
+  <div class="app">
+    <aside id="sidebar" class="sidebar" aria-label="主导航">
+      <div class="brand">
+        <a class="brand-logo" href="https://github.com/banana2556/hme-manager" target="_blank" rel="noopener" aria-label="项目 GitHub">
+          <img src="/static/logo.svg" width="34" height="34" alt="HME Manager logo">
+        </a>
+        <div class="brand-meta">
+          <a class="brand-name" href="https://github.com/banana2556/hme-manager" target="_blank" rel="noopener">HME Manager</a>
+          <a class="brand-author" href="https://github.com/banana2556" target="_blank" rel="noopener">@banana2556</a>
+        </div>
+      </div>
+
+      <nav class="nav">
+        <div class="nav-section-label">工作台</div>
+        <button type="button" class="nav-item" data-view="overview" aria-label="总览" title="总览">
+          <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg></span>
+          <span class="nav-item-label">总览</span>
+        </button>
+        <button type="button" class="nav-item active" data-view="aliases" aria-label="隐私邮箱" title="隐私邮箱">
+          <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg></span>
+          <span class="nav-item-label">隐私邮箱</span>
+          <span id="navAliasBadge" class="nav-pill" hidden>0</span>
+        </button>
+        <button type="button" class="nav-item" data-view="inbox" aria-label="邮件" title="邮件">
+          <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg></span>
+          <span class="nav-item-label">邮件</span>
+          <span id="navMailBadge" class="nav-pill" hidden>0</span>
+        </button>
+        <button type="button" class="nav-item" data-view="automation" aria-label="任务与保活" title="任务与保活">
+          <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
+          <span class="nav-item-label">任务与保活</span>
+        </button>
+        <button type="button" class="nav-item" data-view="session" aria-label="主账号与 Session" title="主账号与 Session">
+          <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
+          <span class="nav-item-label">主账号与 Session</span>
+        </button>
+
+        <div class="nav-section-label">开发工具</div>
+        <button type="button" class="nav-item" data-view="builder" aria-label="API 调试" title="API 调试">
+          <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg></span>
+          <span class="nav-item-label">API 调试</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-foot">
+        <span id="sessionIndicator" class="session-indicator warn" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2" fill="currentColor" stroke="none"/><path d="M16.24 7.76a6 6 0 0 1 0 8.48M7.76 16.24a6 6 0 0 1 0-8.48"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14M4.93 19.07a10 10 0 0 1 0-14.14"/></svg>
+        </span>
+        <div class="sidebar-status-copy">
+          <div id="sessionMiniStatus" class="mini-status" role="status" aria-live="polite" aria-label="Session 尚未检查" title="Session 尚未检查">
+            <span id="sessionDot" class="dot"></span>
+            <span id="sessionMini">尚未检查</span>
+          </div>
+          <button id="autoRefreshMini" type="button" class="mini-refresh" data-view="session">自动刷新 加载中</button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="workspace">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="mobileMenuBtn" class="icon-btn mobile-menu-btn" type="button" aria-label="打开导航菜单">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+          </button>
+          <div class="topbar-title">
+            <h1 id="viewTitle">隐私邮箱</h1>
+            <span id="aliasCountSub" class="view-sub"></span>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <span id="serverTimeChip" class="server-time-chip" hidden>UTC</span>
+          <button id="themeToggle" class="icon-btn" type="button" aria-label="切换浅色/深色主题" title="切换浅色/深色主题">
+            <svg class="ico-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+            <svg class="ico-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" hidden><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+          </button>
+          <button id="logoutBtn" class="icon-btn logout-btn" type="button" aria-label="退出登录" title="退出登录">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 17l5-5-5-5"/><path d="M15 12H3"/><path d="M14 3h5a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-5"/></svg>
+            <span class="logout-label">退出登录</span>
+          </button>
+          <span id="status" class="sr-only" role="status" aria-live="polite">尚未检查</span>
+        </div>
+      </header>
+
+      <div class="view-scroll">
+        <!-- ========== 总览 ========== -->
+        <section id="view-overview" class="view" hidden>
+          <div class="kpi-grid">
+            <button type="button" class="kpi-card" data-jump-view="session">
+              <div class="kpi-top">
+                <span class="kpi-label">主账号与 Session</span>
+                <span id="kpiSessionIcon" class="kpi-icon warn">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                </span>
+              </div>
+              <div id="kpiSessionVal" class="kpi-value">尚未检查</div>
+              <div id="kpiSessionMeta" class="kpi-meta">管理通道与 Web Session 状态</div>
+            </button>
+
+            <button type="button" class="kpi-card" data-jump-view="aliases">
+              <div class="kpi-top">
+                <span class="kpi-label">隐私邮箱</span>
+                <span class="kpi-icon">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+                </span>
+              </div>
+              <div id="kpiAliasVal" class="kpi-value">—</div>
+              <div id="kpiAliasMeta" class="kpi-meta">启用中 / 已停用</div>
+            </button>
+
+            <button type="button" class="kpi-card" data-jump-view="inbox">
+              <div class="kpi-top">
+                <span class="kpi-label">邮件动态</span>
+                <span class="kpi-icon">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
+                </span>
+              </div>
+              <div id="kpiMailVal" class="kpi-value">—</div>
+              <div id="kpiMailMeta" class="kpi-meta">未读 / 今日收件</div>
+            </button>
+
+            <button type="button" class="kpi-card" data-jump-view="automation">
+              <div class="kpi-top">
+                <span class="kpi-label">保活与后台任务</span>
+                <span id="kpiTaskIcon" class="kpi-icon">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                </span>
+              </div>
+              <div id="kpiTaskVal" class="kpi-value">加载中</div>
+              <div id="kpiTaskMeta" class="kpi-meta">自动刷新计划</div>
+            </button>
+          </div>
+
+          <div class="overview-grid">
+            <section class="card">
+              <div class="card-head">
+                <h3>待处理事项</h3>
+                <button id="overviewRefreshBtn" type="button" class="sm">重新检查</button>
+              </div>
+              <div id="overviewAttention" class="attention-list">
+                <div class="empty-state">当前没有需要立即处理的事项。</div>
+              </div>
+            </section>
+            <section class="card">
+              <div class="card-head">
+                <h3>最近活动</h3>
+                <button type="button" class="sm ghost" data-jump-view="session">查看保活记录</button>
+              </div>
+              <div id="overviewActivity" class="activity-list">
+                <div class="empty-state">暂无活动记录。</div>
+              </div>
+            </section>
+          </div>
+        </section>
+
+        <!-- ========== 隐私邮箱 ========== -->
+        <section id="view-aliases" class="view">
+          <div id="aliasSessionBanner" class="alert-banner warn" hidden>
+            <div class="alert-banner-content">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+              <span id="aliasSessionBannerText">Session 尚未确认或需要重新导入，以下显示缓存数据。</span>
+            </div>
+            <button type="button" class="sm primary" data-jump-view="session">前往导入 Session</button>
+          </div>
+
+          <div id="aliasErrorBanner" class="alert-banner bad" hidden>
+            <div class="alert-banner-content">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+              <span id="aliasErrorBannerText">加载失败，已保留上一次成功数据。</span>
+            </div>
+            <button id="aliasRetryBtn" type="button" class="sm">重试</button>
+          </div>
+
+          <div class="summary-strip" aria-label="邮箱统计">
+            <span class="summary-pill">总数 <strong id="aliasStatTotal">0</strong></span>
+            <span class="summary-pill summary-pill-ok">启用 <strong id="aliasStatActive">0</strong></span>
+            <span class="summary-pill">停用 <strong id="aliasStatInactive">0</strong></span>
+            <span class="summary-pill summary-pill-accent" id="aliasStatSelectedPill" hidden>已选择 <strong id="aliasStatSelected">0</strong></span>
+          </div>
+
+          <div class="view-actions alias-toolbar">
+            <input id="aliasFilterInput" type="search" autocomplete="off" placeholder="搜索地址 / 标签 / 备注 / anonymousId / 转发主账号">
+            <select id="aliasStatusFilter" aria-label="按状态筛选">
+              <option value="all">全部状态</option>
+              <option value="active">仅启用</option>
+              <option value="inactive">仅停用</option>
+            </select>
+            <select id="aliasSortSelect" aria-label="排序方式">
+              <option value="newest">最近创建</option>
+              <option value="oldest">最早创建</option>
+              <option value="hme">地址 A–Z</option>
+              <option value="label">标签 A–Z</option>
+            </select>
+            <button id="aliasClearFiltersBtn" type="button" class="ghost sm" hidden>清除筛选</button>
+            <span class="spacer"></span>
+            <button id="refreshListBtn" type="button" aria-label="同步刷新" title="从 iCloud 强制同步刷新">
+              <svg class="alias-action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+              <span class="alias-action-label">刷新</span>
+            </button>
+            <button id="exportCsvBtn" type="button" aria-label="导出 CSV" title="导出 CSV">
+              <svg class="alias-action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <span class="alias-action-label">导出 CSV</span>
+            </button>
+            <button id="createAliasBtn" type="button" class="primary" aria-label="创建邮箱" title="创建隐私邮箱">
+              <svg class="alias-action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+              <span class="alias-action-label">创建邮箱</span>
+            </button>
+          </div>
+
+          <div id="aliasBatchBar" class="batch-bar" hidden>
+            <span id="aliasBatchCount">已选择 0 项</span>
+            <div class="batch-actions">
+              <button id="batchCopyBtn" type="button" class="sm">复制地址</button>
+              <button id="batchEnableBtn" type="button" class="sm">批量启用</button>
+              <button id="batchDisableBtn" type="button" class="sm">批量停用</button>
+              <button id="batchDeleteBtn" type="button" class="sm danger-solid">批量删除</button>
+              <button id="batchClearBtn" type="button" class="sm ghost">取消选择</button>
+            </div>
+          </div>
+
+          <div class="alias-subbar">
+            <div class="result-tabs" id="aliasTabs" role="tablist">
+              <button type="button" class="tab-button active" data-alias-tab="list" aria-selected="true">列表</button>
+              <button type="button" class="tab-button" data-alias-tab="source" aria-selected="false">JSON</button>
+            </div>
+            <span id="aliasLastSyncLabel" class="muted" style="font-size:12px;"></span>
+          </div>
+
+          <div id="table" class="table-wrap"></div>
+          <pre id="aliasSource" class="code alias-source" hidden>[]</pre>
+        </section>
+
+        <!-- ========== 邮件 ========== -->
+        <section id="view-inbox" class="view" hidden>
+          <div id="mailSessionBanner" class="alert-banner warn" hidden>
+            <div class="alert-banner-content">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+              <span id="mailSessionBannerText">Session 失效或缺少邮件权限，以下显示已缓存邮件。</span>
+            </div>
+            <button type="button" class="sm primary" data-jump-view="session">重新导入 Session</button>
+          </div>
+
+          <div class="view-actions inbox-toolbar">
+            <select id="mailAliasSelect" aria-label="按隐私邮箱筛选收件">
+              <option value="">全部邮件</option>
+            </select>
+            <select id="mailFolderSelect" aria-label="选择邮件文件夹">
+              <option value="">加载文件夹中…</option>
+            </select>
+            <input id="mailSearchInput" type="search" autocomplete="off" placeholder="搜索发件人 / 主题 / 摘要">
+            <label class="inline-control" style="font-size:12.5px;">
+              <input id="mailUnreadOnly" type="checkbox"> 仅未读
+            </label>
+            <span class="spacer"></span>
+            <button id="refreshMailBtn" type="button" aria-label="刷新邮件" title="刷新邮件">
+              <svg class="alias-action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+              <span class="alias-action-label">刷新</span>
+            </button>
+          </div>
+
+          <div id="inboxGrid" class="inbox-grid">
+            <aside class="mail-sidebar-rail" aria-label="邮件文件夹">
+              <div class="rail-heading">文件夹</div>
+              <div id="mailFolderRail" class="folder-list">
+                <div class="muted" style="font-size:12px;padding:6px;">加载中…</div>
+              </div>
+            </aside>
+            <div id="mailList" class="mail-list">
+              <div class="empty-state">尚未加载邮件。导入 Session 后即可读取 iCloud 收件箱。</div>
+            </div>
+            <section id="mailReader" class="card mail-reader">
+              <div class="empty-state">从左侧选择一封邮件即可阅读内容；检测到验证码时可一键复制。</div>
+            </section>
+          </div>
+        </section>
+
+        <!-- ========== 任务与保活 ========== -->
+        <section id="view-automation" class="view" hidden>
+          <div class="policy-grid">
+            <section class="card">
+              <div class="card-head">
+                <h3>主账号概览</h3>
+                <span class="status-badge info">实时统计</span>
+              </div>
+              <p class="card-hint">展示当前主账号的隐私邮箱库存与运行状态。批量创建与自动化操作可通过 API 结合幂等键调用。</p>
+              <div class="stat-mini-grid">
+                <div class="stat-mini">
+                  <span class="stat-mini-label">当前库存</span>
+                  <span id="autoAliasCount" class="stat-mini-value">—</span>
+                </div>
+                <div class="stat-mini">
+                  <span class="stat-mini-label">启用中</span>
+                  <span id="autoActiveAliasCount" class="stat-mini-value">—</span>
+                </div>
+                <div class="stat-mini">
+                  <span class="stat-mini-label">后台任务总数</span>
+                  <span id="autoTaskTotalCount" class="stat-mini-value">—</span>
+                </div>
+                <div class="stat-mini">
+                  <span class="stat-mini-label">近期失败任务</span>
+                  <span id="autoTaskFailCount" class="stat-mini-value">—</span>
+                </div>
+              </div>
+              <div class="actions" style="margin-top:14px;">
+                <button type="button" data-jump-view="aliases">管理隐私邮箱</button>
+                <button type="button" class="ghost" data-jump-view="builder">查看创建 API</button>
+              </div>
+            </section>
+
+            <section class="card">
+              <div class="card-head">
+                <h3>Session 自动刷新保活</h3>
+                <span id="autoKeepAliveBadge" class="status-badge muted">加载中</span>
+              </div>
+              <p class="card-hint">后台计划任务会按设定间隔低风险校验主账号 Session；检测到失效时自动暂停并提示重新导入。</p>
+              <div class="stat-mini-grid">
+                <div class="stat-mini">
+                  <span class="stat-mini-label">下次执行</span>
+                  <span id="autoNextRunVal" class="stat-mini-value">—</span>
+                </div>
+                <div class="stat-mini">
+                  <span class="stat-mini-label">保活间隔</span>
+                  <span id="autoIntervalVal" class="stat-mini-value">—</span>
+                </div>
+                <div class="stat-mini">
+                  <span class="stat-mini-label">最近成功</span>
+                  <span id="autoLastSuccessVal" class="stat-mini-value">—</span>
+                </div>
+                <div class="stat-mini">
+                  <span class="stat-mini-label">Worker 状态</span>
+                  <span id="autoWorkerVal" class="stat-mini-value">—</span>
+                </div>
+              </div>
+              <div class="actions" style="margin-top:14px;">
+                <button id="autoPageRunBtn" type="button" class="primary">立即执行一次刷新</button>
+                <button type="button" data-jump-view="session">调整保活设置</button>
+              </div>
+            </section>
+          </div>
+
+          <section class="card">
+            <div class="card-head">
+              <h3>任务中心</h3>
+              <div class="task-head-controls">
+                <select id="taskStatusFilter" aria-label="按任务状态筛选">
+                  <option value="">全部状态</option>
+                  <option value="success">成功</option>
+                  <option value="running">运行中</option>
+                  <option value="failed">失败</option>
+                </select>
+                <button id="refreshTasksBtn" type="button" class="sm">刷新任务</button>
+              </div>
+            </div>
+            <div id="automationTaskList" class="empty-state">
+              正在加载后台任务记录…
+            </div>
+          </section>
+        </section>
+
+        <!-- ========== 主账号与 Session ========== -->
+        <section id="view-session" class="view" hidden>
+          <div class="view-actions">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <span id="overallHealthBadge" class="status-badge muted">尚未检查</span>
+              <span id="overallHealthMeta" class="muted" style="font-size:12.5px;"></span>
+            </div>
+            <span class="spacer"></span>
+            <button id="checkSessionBtn" type="button">立即检查</button>
+            <button id="refreshSessionBtn" type="button" class="primary">刷新 Session</button>
+          </div>
+
+          <!-- 双层通道状态（管理通道 vs Web Session） -->
+          <div class="dual-session-grid">
+            <section class="channel-card">
+              <div class="channel-head">
+                <div>
+                  <div class="channel-title">Apple Account 管理通道</div>
+                  <div class="channel-desc">用于隐私邮箱列表、创建、启停与删除</div>
+                </div>
+                <span id="mgmtStatusBadge" class="status-badge muted">未检查</span>
+              </div>
+              <dl class="session-grid">
+                <dt>最近成功</dt><dd id="mgmtLastSuccess">未知</dd>
+                <dt>下次计划刷新</dt><dd id="mgmtNextRefresh">由自动刷新控制</dd>
+                <dt>失败分类</dt><dd id="mgmtErrorCode">无</dd>
+                <dt>连续失败次数</dt><dd id="mgmtFailures">0</dd>
+              </dl>
+            </section>
+
+            <section class="channel-card">
+              <div class="channel-head">
+                <div>
+                  <div class="channel-title">iCloud Web Session</div>
+                  <div class="channel-desc">用于邮件文件夹与收件箱读取（只读）</div>
+                </div>
+                <span id="webStatusBadge" class="status-badge muted">未检查</span>
+              </div>
+              <dl class="session-grid">
+                <dt>最近验证</dt><dd id="webLastValidated">未知</dd>
+                <dt>下次验证</dt><dd id="webNextRefresh">—</dd>
+                <dt>失败分类</dt><dd id="webErrorCode">无</dd>
+                <dt>邮件缓存</dt><dd id="webMailCacheInfo">尚未加载</dd>
+              </dl>
+            </section>
+          </div>
+
+          <div class="session-cols">
+            <section class="card">
+              <h3>Session 信息</h3>
+              <dl class="session-grid">
+                <dt>Mail / ForwardTo</dt><dd id="sessionMail">未知</dd>
+                <dt>必要数据</dt><dd id="sessionRequired">未检查</dd>
+                <dt>DSID</dt><dd id="sessionDsid" class="mono">未知</dd>
+                <dt>Host</dt><dd id="sessionHost" class="mono">未知</dd>
+                <dt>区域</dt><dd id="sessionRegion">未知</dd>
+                <dt>最近保存</dt><dd id="sessionSavedAt">未知</dd>
+                <dt>最近同步</dt><dd id="sessionSyncedAt">尚未同步</dd>
+                <dt>状态</dt><dd id="sessionState">可能过期：尚未检查</dd>
+              </dl>
+            </section>
+            <section class="card">
+              <h3>自动刷新</h3>
+              <div id="autoRefreshStatus" class="auto-refresh-info">尚未加载</div>
+              <div class="auto-refresh-row">
+                <label class="inline-control"><input id="autoRefreshEnabled" type="checkbox" checked> 启用定期保活</label>
+              </div>
+              <label>保活间隔（秒；600 = 10 分钟，最小 300 秒）
+                <input id="autoRefreshInterval" type="number" min="300" step="60" value="600">
+              </label>
+              <div class="actions auto-refresh-actions">
+                <button id="runAutoRefreshBtn" type="button">立即手动刷新</button>
+                <button id="saveAutoRefreshBtn" type="button" class="primary">保存设置</button>
+              </div>
+            </section>
+          </div>
+
+          <section class="card import-card">
+            <div class="card-head" style="margin-bottom:0;">
+              <h3>手动导入 Session</h3>
+              <span class="status-badge info">不向日志写入原始凭证</span>
+            </div>
+            <ol class="card-hint import-steps">
+              <li>前往 <a href="https://www.icloud.com/icloudplus/" target="_blank" rel="noopener">iCloud+</a>（中国大陆账号请改用 <a href="https://www.icloud.com.cn/icloudplus/" target="_blank" rel="noopener">icloud.com.cn</a>），打开 <strong>Hide My Email（隐藏邮件地址）</strong>。</li>
+              <li>按 <strong>F12</strong> 打开 DevTools → Network，找到包含 <code>list?clientBuildNumber</code> 的请求。</li>
+              <li>右键该请求选择 <strong>Copy as cURL (bash)</strong>，粘贴到下方；也可粘贴包含 request cookies 的 HAR JSON。区域会按主机自动判定。</li>
+              <li>如需在「邮件」中读取收件箱，请先在 iCloud 网页打开一次 <strong>邮件</strong> 后再复制请求，确保 Cookie 包含邮件授权。</li>
+            </ol>
+            <textarea id="importCurl" spellcheck="false" placeholder="粘贴 list?clientBuildNumber 请求的 Copy as cURL (bash) 或 HAR JSON"></textarea>
+            <div class="actions">
+              <button id="importSubmitBtn" type="button" class="primary">导入并刷新</button>
+              <button id="importClearBtn" type="button" class="ghost">清空输入</button>
+            </div>
+            <pre id="importResult" class="code compact-pre" hidden></pre>
+          </section>
+
+          <section class="card">
+            <div class="card-head">
+              <h3>保活与事件时间线</h3>
+              <span class="muted" style="font-size:12px;">仅显示非敏感事件摘要</span>
+            </div>
+            <div id="sessionTimeline" class="timeline-list">
+              <div class="empty-state">暂无事件记录。</div>
+            </div>
+          </section>
+        </section>
+
+        <!-- ========== API 调试 ========== -->
+        <section id="view-builder" class="view" hidden>
+          <span id="methodBadge" class="method-badge">GET</span>
+          <div class="builder-grid">
+            <section class="card">
+              <div class="endpoint-field">
+                <span class="field-label">接口列表</span>
+                <div id="endpointList" class="endpoint-list" role="listbox" aria-label="接口列表">
+                  <button type="button" class="endpoint-row" data-endpoint="health" aria-pressed="false">
+                    <span class="endpoint-method is-get">GET</span><span class="endpoint-name">健康检查</span><code class="endpoint-path">/health</code>
+                  </button>
+                  <button type="button" class="endpoint-row active" data-endpoint="list" aria-pressed="true">
+                    <span class="endpoint-method is-get">GET</span><span class="endpoint-name">列出邮箱</span><code class="endpoint-path">/v1/aliases</code>
+                  </button>
+                  <button type="button" class="endpoint-row" data-endpoint="exportCsv" aria-pressed="false">
+                    <span class="endpoint-method is-get">GET</span><span class="endpoint-name">导出 CSV</span><code class="endpoint-path">/v1/aliases/export.csv</code>
+                  </button>
+                  <button type="button" class="endpoint-row" data-endpoint="create" aria-pressed="false">
+                    <span class="endpoint-method is-post">POST</span><span class="endpoint-name">创建邮箱</span><code class="endpoint-path">/v1/aliases</code>
+                  </button>
+                  <button type="button" class="endpoint-row" data-endpoint="batch" aria-pressed="false">
+                    <span class="endpoint-method is-post">POST</span><span class="endpoint-name">批量操作</span><code class="endpoint-path">/v1/aliases/batch</code>
+                  </button>
+                  <button type="button" class="endpoint-row" data-endpoint="summary" aria-pressed="false">
+                    <span class="endpoint-method is-get">GET</span><span class="endpoint-name">邮箱摘要</span><code class="endpoint-path">/v1/aliases/{anonymousId}/summary</code>
+                  </button>
+                  <button type="button" class="endpoint-row" data-endpoint="disable" aria-pressed="false">
+                    <span class="endpoint-method is-post">POST</span><span class="endpoint-name">停用邮箱</span><code class="endpoint-path">/v1/aliases/{anonymousId}/disable</code>
+                  </button>
+                  <button type="button" class="endpoint-row" data-endpoint="enable" aria-pressed="false">
+                    <span class="endpoint-method is-post">POST</span><span class="endpoint-name">启用邮箱</span><code class="endpoint-path">/v1/aliases/{anonymousId}/enable</code>
+                  </button>
+                  <button type="button" class="endpoint-row" data-endpoint="delete" aria-pressed="false">
+                    <span class="endpoint-method is-post">POST</span><span class="endpoint-name">删除邮箱</span><code class="endpoint-path">/v1/aliases/{anonymousId}/delete</code>
+                  </button>
+                  <button type="button" class="endpoint-row" data-endpoint="status" aria-pressed="false">
+                    <span class="endpoint-method is-get">GET</span><span class="endpoint-name">Session 状态</span><code class="endpoint-path">/v1/session/status</code>
+                  </button>
+                  <button type="button" class="endpoint-row" data-endpoint="refresh" aria-pressed="false">
+                    <span class="endpoint-method is-post">POST</span><span class="endpoint-name">刷新 Session</span><code class="endpoint-path">/v1/session/refresh</code>
+                  </button>
+                  <button type="button" class="endpoint-row" data-endpoint="autoRefreshStatus" aria-pressed="false">
+                    <span class="endpoint-method is-get">GET</span><span class="endpoint-name">保活状态</span><code class="endpoint-path">/v1/auto-refresh/status</code>
+                  </button>
+                  <button type="button" class="endpoint-row" data-endpoint="tasks" aria-pressed="false">
+                    <span class="endpoint-method is-get">GET</span><span class="endpoint-name">后台任务列表</span><code class="endpoint-path">/v1/tasks</code>
+                  </button>
+                  <button type="button" class="endpoint-row" data-endpoint="taskDetail" aria-pressed="false">
+                    <span class="endpoint-method is-get">GET</span><span class="endpoint-name">单个任务详情</span><code class="endpoint-path">/v1/tasks/{taskId}</code>
+                  </button>
+                  <button type="button" class="endpoint-row" data-endpoint="mailFolders" aria-pressed="false">
+                    <span class="endpoint-method is-get">GET</span><span class="endpoint-name">邮件文件夹</span><code class="endpoint-path">/v1/mail/folders</code>
+                  </button>
+                  <button type="button" class="endpoint-row" data-endpoint="mailMessages" aria-pressed="false">
+                    <span class="endpoint-method is-get">GET</span><span class="endpoint-name">邮件列表</span><code class="endpoint-path">/v1/mail/messages</code>
+                  </button>
+                  <button type="button" class="endpoint-row" data-endpoint="mailMessage" aria-pressed="false">
+                    <span class="endpoint-method is-get">GET</span><span class="endpoint-name">读取邮件</span><code class="endpoint-path">/v1/mail/messages/{guid}</code>
+                  </button>
+                </div>
+              </div>
+            </section>
+            <section class="card stack-lg">
+              <div>
+                <h3>API 请求 JSON</h3>
+                <div id="pathParamRow" class="path-param-row" hidden>
+                  <label for="pathParamSelect"><span id="pathParamText">选择 anonymousId</span>
+                    <select id="pathParamSelect"></select>
+                  </label>
+                </div>
+                <textarea id="requestPreview" class="code request-editor" spellcheck="false">{}</textarea>
+                <div class="actions request-actions">
+                  <button id="sendBtn" type="button" class="primary">发送</button>
+                  <button id="copyCurlBtn" type="button">复制 cURL</button>
+                </div>
+              </div>
+              <div>
+                <h3>cURL 命令</h3>
+                <pre id="curlOutput" class="code compact-pre">curl -H "X-API-Key: &lt;API_KEY&gt;" http://127.0.0.1:8000/v1/aliases</pre>
+              </div>
+              <div>
+                <h3>API 响应 JSON <span id="responseKind" class="response-kind">响应示例</span></h3>
+                <pre id="responsePreview" class="response-json example-output">{}</pre>
+                <pre id="actualOutput" class="response-json actual-output" hidden>尚未发送</pre>
+              </div>
+            </section>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <div id="toasts" class="toasts" aria-live="polite" aria-label="操作通知"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
