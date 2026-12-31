@@ -164,6 +164,7 @@ const VIEW_TITLES = {
 let aliasRows = [];
 let aliasesLoadedOnce = false;
 let aliasesLoading = false;
+let lastAliasError = null;
 let aliasSelectedIds = new Set();
 let aliasSearchDebounced = "";
 let aliasFilterTimer = null;
@@ -1081,6 +1082,7 @@ function updateBatchBar() {
 
 function setAliasRows(rows) {
   aliasRows = extractAliasRows(rows);
+  lastAliasError = null;
   aliasesLoadedOnce = true;
   lastAliasSyncAt = new Date();
   const validIds = new Set(aliasRows.map((a) => a.anonymousId).filter(Boolean));
@@ -1135,9 +1137,25 @@ function renderAliases() {
       const btn = $("emptyClearFilterBtn");
       if (btn) btn.addEventListener("click", clearAliasFilters);
     } else {
+      const sessionStatus = lastSessionStatus || {};
+      const sessionError = lastAliasError || sessionStatus.lastErrorCode || sessionStatus.lastError || "";
+      const sessionInfo = safeErrorInfo(sessionError);
+      const sessionExpired = sessionInfo.code === "session_expired"
+        || Boolean(sessionStatus.needsReauth || sessionStatus.refreshRejected);
+      const emptyTitle = sessionExpired
+        ? "Session 已失效，暂时无法加载隐私邮箱。"
+        : sessionInfo.code === "session_invalid" && !sessionStatus.persistedSession
+          ? "尚未导入 Session，暂时无法加载隐私邮箱。"
+          : "当前没有隐私邮箱数据。";
+      const emptyAction = sessionExpired
+        ? "请前往「主账号与 Session」重新导入 Web Session。"
+        : sessionInfo.code === "session_invalid" && !sessionStatus.persistedSession
+          ? "请先导入 Copy as cURL 或 HAR。"
+          : "确认 Session 可用后，可以重新同步隐私邮箱。";
       tableEl.innerHTML = `
         <div class="empty-state">
-          <div>当前没有隐私邮箱数据。请先确认主账号 Session 已导入并可用。</div>
+          <div>${escapeHtml(emptyTitle)}</div>
+          <small>${escapeHtml(emptyAction)}</small>
           <div class="empty-state-actions">
             <button type="button" data-jump-view="session">前往导入 Session</button>
             <button type="button" class="primary" id="emptyCreateBtn">手动创建邮箱</button>
@@ -1234,6 +1252,7 @@ async function fetchAliasesOnce(forceSync = false) {
       const data = await response.json();
       if (data && data.meta) syncServerTime(data.meta);
       if (!response.ok || data.ok === false || !data.data) {
+        lastAliasError = data && data.error ? data.error : "列表更新失败";
         if (aliasErrorBanner) {
           aliasErrorBanner.hidden = false;
           aliasErrorBannerText.textContent = data && data.error
@@ -1254,6 +1273,7 @@ async function fetchAliasesOnce(forceSync = false) {
     if (forceSync) toast(`已从 iCloud 同步 ${collected.length} 条隐私邮箱`, "ok");
     return firstPayload;
   } catch (error) {
+    lastAliasError = error;
     if (aliasErrorBanner) {
       aliasErrorBanner.hidden = false;
       aliasErrorBannerText.textContent = "网络连接异常，已保留上一次成功数据。";

@@ -118,6 +118,19 @@ class WebAppTests(unittest.TestCase):
         self.assertEqual(manager.config_path.as_posix(), "/data/hme-config.json")
         self.assertEqual(manager.state_dir.as_posix(), "/data/state")
 
+    def test_create_manager_from_env_resolves_local_paths_and_legacy_config(self):
+        project_root = Path(__file__).resolve().parents[1]
+
+        manager = create_manager_from_env(
+            {
+                "ICLOUD_HME_CONFIG": "./data/hme-config.json",
+                "HME_STATE_DIR": "./data/state",
+            }
+        )
+
+        self.assertEqual(manager.config_path, project_root / "hme-config.json")
+        self.assertEqual(manager.state_dir, project_root / "data" / "state")
+
     def test_health_payload_uses_stable_api_envelope(self):
         payload = health_payload()
 
@@ -238,6 +251,8 @@ class WebAppTests(unittest.TestCase):
         self.assertIn("hme-theme", app_js)
         self.assertIn("setAutoRefreshMini", app_js)
         self.assertIn("sessionIndicatorEl.className = `session-indicator ${stateKind}`", app_js)
+        self.assertIn("let lastAliasError = null", app_js)
+        self.assertIn("Session 已失效，暂时无法加载隐私邮箱。", app_js)
         self.assertNotIn("dev-secret", app_js)
         # html mail bodies must be sandboxed
         self.assertIn('sandbox=""', app_js)

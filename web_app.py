@@ -50,6 +50,33 @@ from icloud_web_session import ICloudSessionManager
 
 
 MAX_REQUEST_BODY_BYTES = 1024 * 1024
+PROJECT_ROOT = Path(__file__).resolve().parent
+
+
+def _resolve_runtime_path(value: str | Path | None, default: str) -> Path:
+    """Resolve local runtime paths relative to the application directory.
+
+    Docker deployments commonly use POSIX paths such as ``/data/state`` even
+    when the development environment is Windows, so preserve those paths as
+    supplied instead of treating them as project-relative values.
+    """
+    raw = str(value or default).strip()
+    path = Path(raw).expanduser()
+    if path.is_absolute() or raw.startswith(("/", "\\\\")):
+        return path
+    return (PROJECT_ROOT / path).resolve()
+
+
+def _resolve_config_path(value: str | Path | None) -> Path:
+    path = _resolve_runtime_path(value, "hme-config.json")
+    legacy_data_path = (PROJECT_ROOT / "data" / "hme-config.json").resolve()
+    root_config_path = (PROJECT_ROOT / "hme-config.json").resolve()
+    # Older local sessions were imported into the project root while .env
+    # later pointed at data/hme-config.json. Keep that existing session usable
+    # without moving or overwriting the user's config file.
+    if path == legacy_data_path and not path.exists() and root_config_path.exists():
+        return root_config_path
+    return path
 
 
 def load_dotenv(path: str | Path, env: dict[str, str] | None = None) -> None:
@@ -88,8 +115,8 @@ def load_dotenv(path: str | Path, env: dict[str, str] | None = None) -> None:
 def create_manager_from_env(env: Mapping[str, str] | None = None) -> ICloudSessionManager:
     env = os.environ if env is None else env
     return ICloudSessionManager(
-        state_dir=env.get("HME_STATE_DIR", "state"),
-        config_path=env.get("ICLOUD_HME_CONFIG", "hme-config.json"),
+        state_dir=_resolve_runtime_path(env.get("HME_STATE_DIR"), "state"),
+        config_path=_resolve_config_path(env.get("ICLOUD_HME_CONFIG")),
     )
 
 
@@ -106,7 +133,7 @@ def get_manager() -> ICloudSessionManager:
         MANAGER = create_manager_from_env(RUNTIME_ENV)
     return MANAGER
 
-STATIC_DIR = Path(__file__).resolve().parent / "static"
+STATIC_DIR = PROJECT_ROOT / "static"
 
 
 def _read_static(name: str) -> str:
