@@ -1,6 +1,8 @@
 import unittest
 import tempfile
 import io
+import threading
+from urllib.request import urlopen
 from unittest.mock import patch
 from http import HTTPStatus
 from http.server import HTTPServer, ThreadingHTTPServer
@@ -647,6 +649,21 @@ class WebAppTests(unittest.TestCase):
             self.assertTrue(server.daemon_threads)
         finally:
             server.server_close()
+
+    def test_static_asset_with_cache_busting_query_is_served(self):
+        server = create_server("127.0.0.1", 0)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with urlopen(f"http://127.0.0.1:{server.server_port}/static/app.js?v=20261231-2") as response:
+                body = response.read().decode("utf-8")
+
+            self.assertEqual(response.status, HTTPStatus.OK)
+            self.assertIn("function showView", body)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
 
     def test_dispatch_private_api_imports_session(self):
         import json

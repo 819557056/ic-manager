@@ -393,8 +393,11 @@ class HmeWebHandler(BaseHTTPRequestHandler):
             if self.path == "/" or self.path.startswith("/?"):
                 self._html(render_index())
                 return
-            if self.path.startswith("/static/"):
-                self._serve_static(self.path[len("/static/"):])
+            # Browser cache-busting parameters belong to the URL query and
+            # must not be treated as part of the whitelisted asset name.
+            static_path = urlparse(self.path).path
+            if static_path.startswith("/static/"):
+                self._serve_static(static_path[len("/static/"):])
                 return
             if self.path == "/favicon.ico":
                 self._send(HTTPStatus.NO_CONTENT, b"", "text/plain")
